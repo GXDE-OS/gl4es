@@ -1,8 +1,8 @@
-gl4es (1.1.6) UNRELEASED; urgency=medium
+gl4es (1.1.6gxde1) UNRELEASED; urgency=medium
 
-  * Change version
+  * Merge master
 
- -- gfdgd_xi <3025613752@qq.com>  Thu, 11 Sep 2025 22:02:10 +0800
+ -- gfdgd_xi <3025613752@qq.com>  Sun, 25 Jan 2026 15:00:53 +0800
 
 gl4es (1.1.4-1) unstable; urgency=medium
 

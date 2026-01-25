@@ -833,11 +833,11 @@ void APIENTRY_GL4ES gl4es_glMultiDrawArrays(GLenum mode, const GLint *firsts, co
         if (intercept) {
             if(list) {
                 NewStage(list, STAGE_DRAW);
-            }
-            if(globals4es.mergelist && list->stage>=STAGE_DRAW && is_list_compatible(list) && !list->use_glstate) {
-                list = NewDrawStage(list, mode);
-                list = arrays_add_renderlist(list, mode, first, count+first, NULL, 0);
-                NewStage(list, STAGE_POSTDRAW);
+                if(globals4es.mergelist && list->stage>=STAGE_DRAW && is_list_compatible(list) && !list->use_glstate) {
+                    list = NewDrawStage(list, mode);
+                    list = arrays_add_renderlist(list, mode, first, count+first, NULL, 0);
+                    NewStage(list, STAGE_POSTDRAW);
+                }
             }
             else
                 list = arrays_to_renderlist(NULL, mode, first, count+first);
@@ -857,7 +857,7 @@ void APIENTRY_GL4ES gl4es_glMultiDrawArrays(GLenum mode, const GLint *firsts, co
                     }
                     indfirst = realfirst;
                     GLushort *p = indices;
-                    for (int i=0, j=indfirst; i+3<indcnt; i+=4, j+=4) {
+                    for (int k=0, j=indfirst; k+3<indcnt; k+=4, k+=4) {
                             *(p++) = j + 0;
                             *(p++) = j + 1;
                             *(p++) = j + 2;
@@ -937,14 +937,29 @@ void APIENTRY_GL4ES gl4es_glMultiDrawElements( GLenum mode, GLsizei *counts, GLe
             (!compiling && !intercept && type==GL_UNSIGNED_INT && hardext.elementuint)
             );
         if(need_free) {
-            sindices = copy_gl_array((glstate->vao->elements)?(void*)((char*)glstate->vao->elements->data + (uintptr_t)indices):indices,
-                type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, NULL);
-            old_index = wantBufferIndex(0);
+              GLvoid *src;
+              if (glstate->vao->elements) {
+                  src = (void*)(char*)glstate->vao->elements->data + (uintptr_t)indices[i];
+              } else {
+                  src = (GLvoid *) indices[i];
+              }
+              sindices = copy_gl_array(src, type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, NULL);  
+          old_index = wantBufferIndex(0);
         } else {
-            if(type==GL_UNSIGNED_INT)
-                iindices = (glstate->vao->elements)?((void*)((char*)glstate->vao->elements->data + (uintptr_t)indices)):(GLvoid*)indices;
-            else
-                sindices = (glstate->vao->elements)?((void*)((char*)glstate->vao->elements->data + (uintptr_t)indices)):(GLvoid*)indices;
+              if(type==GL_UNSIGNED_INT) {
+                  if (glstate->vao->elements) {
+                      iindices = (void*)(char*)glstate->vao->elements->data + (uintptr_t)indices[i];
+                  } else {
+                      iindices = (GLuint *) indices[i];
+                  }
+              }
+              else {
+                  if (glstate->vao->elements) {
+                      sindices = (void*)(char*)glstate->vao->elements->data + (uintptr_t)indices[i];
+                  } else {
+                      sindices = (GLushort *) indices[i];
+                  }
+              }
         }
 
         if (compiling) {
