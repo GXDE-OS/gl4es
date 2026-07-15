@@ -377,6 +377,7 @@ static int get_config_default(Display *display, int attribute, int *value) {
 
 static void init_display(Display *display) {
     LOAD_EGL(eglGetDisplay);
+    LOAD_EGL(eglGetPlatformDisplay);
 
     if (! g_display) {
         g_display = display;//XOpenDisplay(NULL);
@@ -384,6 +385,12 @@ static void init_display(Display *display) {
     if(globals4es.usegbm) {
         eglDisplay = OpenGBMDisplay(display);
     }
+
+#ifdef HYBRIS
+    EGLint attribs[] = { EGL_NONE };
+    eglDisplay = egl_eglGetPlatformDisplay(EGL_PLATFORM_ANDROID_KHR, EGL_DEFAULT_DISPLAY, attribs);
+#endif
+
     if(!eglDisplay) {
         if (globals4es.usefb || globals4es.usepbuffer) {
             eglDisplay = egl_eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -1841,7 +1848,10 @@ GLXFBConfig *gl4es_glXChooseFBConfig(Display *display, int screen,
         attr[cur++] = EGL_STENCIL_SIZE;
         attr[cur++] = 8;
     }
-    attr[1] |= (globals4es.usepbuffer)?(/*EGL_PBUFFER_BIT|*/EGL_PIXMAP_BIT):EGL_WINDOW_BIT;
+
+    // Android (E)GL drivers usually don't support the EGL_PIXMAP_BIT here,
+    // so only use EGL_PBUFFER_BIT
+    attr[1] |= (globals4es.usepbuffer)?(hardext.android?(EGL_PBUFFER_BIT):(/*EGL_PBUFFER_BIT|*/EGL_PIXMAP_BIT)):(EGL_WINDOW_BIT);
 
     attr[cur++] = EGL_RENDERABLE_TYPE;
     attr[cur++] = (hardext.esversion==1)?EGL_OPENGL_ES_BIT:EGL_OPENGL_ES2_BIT;
@@ -1866,7 +1876,7 @@ GLXFBConfig *gl4es_glXChooseFBConfig(Display *display, int screen,
                 attr[1] = EGL_PBUFFER_BIT;
                 egl_eglChooseConfig(eglDisplay, attr, NULL, 0, count);
                 // On Pandora and GLES2, only 565 PBuffer are available!
-                if(cr || cg || cb || ca) {
+                if((*count==0) && (cr || cg || cb || ca)) {
                     --cur;
                     if(cr) attr[cr] = 5; else { attr[cur] = EGL_RED_SIZE; attr[cur++] = 5; }
                     if(cg) attr[cg] = 6; else { attr[cur] = EGL_GREEN_SIZE; attr[cur++] = 6; }
@@ -1944,7 +1954,7 @@ GLXFBConfig *gl4es_glXGetFBConfigs(Display *display, int screen, int *count) {
     int cur = 0;
     int tmp;
     attr[cur++] = EGL_SURFACE_TYPE;
-    attr[cur++] = (globals4es.usepbuffer)?(EGL_PBUFFER_BIT|EGL_PIXMAP_BIT):EGL_WINDOW_BIT;
+    attr[cur++] = (globals4es.usepbuffer)?(hardext.android?EGL_PBUFFER_BIT:(EGL_PBUFFER_BIT|EGL_PIXMAP_BIT)):EGL_WINDOW_BIT;
     attr[cur++] = EGL_RENDERABLE_TYPE;
     attr[cur++] = (hardext.esversion==1)?EGL_OPENGL_ES_BIT:EGL_OPENGL_ES2_BIT;
     attr[cur++] = EGL_NONE; // end list
@@ -2822,13 +2832,17 @@ void BlitEmulatedPixmap(int win) {
     }
     static int direct_copy = 1;
     if(direct_copy) {
-        LOAD_EGL(eglCopyBuffers);
-        if(!egl_eglCopyBuffers(eglDisplay, buff->Surface, (EGLNativePixmapType)frame)) {
-            LOGE("Cannot use eglCopyBuffers, disabling it's use: ");
-            CheckEGLErrors();
+        if(hardext.android)
             direct_copy = 0;
-        } else
-            return;
+        else {
+            LOAD_EGL(eglCopyBuffers);
+            if(!egl_eglCopyBuffers(eglDisplay, buff->Surface, (EGLNativePixmapType)frame)) {
+                LOGE("Cannot use eglCopyBuffers, disabling it's use: ");
+                CheckEGLErrors();
+                direct_copy = 0;
+            } else
+                return;
+        }
     }
     uintptr_t pix=(uintptr_t)frame->data;
 

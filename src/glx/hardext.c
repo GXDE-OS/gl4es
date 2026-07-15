@@ -18,6 +18,9 @@ static int tested = 0;
 
 hardext_t hardext = {0};
 
+char* gl4es_original_vendor = NULL;
+char* gl4es_original_renderer = NULL;
+
 static int testGLSL(const char* version, int uniformLoc) {
     // check if glsl 120 shaders are supported... by compiling one !
     LOAD_GLES2(glCreateShader);
@@ -138,6 +141,7 @@ void GetHardwareExtensions(int notest)
     LOAD_EGL(eglBindAPI);
     LOAD_EGL(eglInitialize);
     LOAD_EGL(eglGetDisplay);
+    LOAD_EGL(eglGetPlatformDisplay);
     LOAD_EGL(eglCreatePbufferSurface);
     LOAD_EGL(eglDestroySurface);
     LOAD_EGL(eglDestroyContext);
@@ -200,7 +204,14 @@ void GetHardwareExtensions(int notest)
     }
     else
 #endif
+#ifdef HYBRIS
+    {
+        EGLint attribs[] = { EGL_NONE };
+        eglDisplay = egl_eglGetPlatformDisplay(EGL_PLATFORM_ANDROID_KHR, EGL_DEFAULT_DISPLAY, attribs);
+    }
+#else
         eglDisplay = egl_eglGetDisplay(EGL_DEFAULT_DISPLAY);
+#endif
 
     egl_eglBindAPI(EGL_OPENGL_ES_API);
     if (egl_eglInitialize(eglDisplay, NULL, NULL) != EGL_TRUE) {
@@ -210,13 +221,18 @@ void GetHardwareExtensions(int notest)
     }
 
     egl_eglChooseConfig(eglDisplay, configAttribs, pbufConfigs, 1, &configsFound);
+    const char* eglExts = egl_eglQueryString(eglDisplay, EGL_EXTENSIONS);
 #ifndef NO_GBM
-    const char* eglExts = egl_eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
     if(eglExts && strstr(eglExts, "EGL_KHR_platform_gbm ")) {
         SHUT_LOGD("GBM Surfaces supported%s\n", globals4es.usegbm?" and used":"");
         hardext.gbm = 1;
     }
 #endif
+    //SHUT_LOGD("EGL extension: %s\n", eglExts);
+    if(eglExts && strstr(eglExts, "EGL_ANDROID_image_native_buffer ")) {
+        hardext.android = 1;
+        SHUT_LOGD("Android driver detected, disabling X11 direct_copy for PBuffer\n");
+    }
 #ifndef PANDORA
     if(!configsFound) {
         // try without alpha channel
@@ -420,6 +436,9 @@ void GetHardwareExtensions(int notest)
     // get GLES driver signatures...
     const char *vendor = (const char *) gles_glGetString(GL_VENDOR);
     SHUT_LOGD("Hardware vendor is %s\n", vendor);
+    if(!gl4es_original_vendor) {
+        gl4es_original_vendor = strdup(vendor);
+    }
     if(strstr(vendor, "ARM"))
         hardext.vendor = VEND_ARM;
     else if(strstr(vendor, "Imagination Technologies"))
@@ -431,6 +450,10 @@ void GetHardwareExtensions(int notest)
             hardext.glsl300es = 1;
         if(testGLSL("#version 310 es", 1))
             hardext.glsl310es = 1;
+    }
+    if(!gl4es_original_renderer) {
+        const char* renderer = (const char *) gles_glGetString(GL_RENDERER);
+        gl4es_original_renderer = strdup(renderer);
     }
     if(hardext.glsl120) {
         SHUT_LOGD("GLSL 120 supported and used\n");
