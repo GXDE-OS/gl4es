@@ -171,7 +171,10 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
     int fogsource = state->fogsource;
     int fogdist = state->fogdist;
     int fogmode = state->fogmode;
+    int fogvertex = fog && !is_default && state->fogvertex;
     int color_material = state->color_material && lighting;
+    int color_material_front = color_material && state->cm_front_active;
+    int color_material_back = color_material && state->cm_back_active;
     int point = state->point;
     int pointsprite = state->pointsprite;
     int headers = 0;
@@ -277,21 +280,21 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
         ShadAppend(buff);
         headers += gl4es_countline(buff);
 
-        if(!(cm_front_nullexp && color_material)) {
+        if(!(cm_front_nullexp && color_material_front)) {
             ShadAppend("uniform highp float _gl4es_FrontMaterial_shininess;\n");
             headers++;
         }
-        if(twosided && !(cm_back_nullexp && color_material)) {
+        if(twosided && !(cm_back_nullexp && color_material_back)) {
             ShadAppend("uniform highp float _gl4es_BackMaterial_shininess;\n");
             headers++;
         }
-        if(!(color_material && (state->cm_front_mode==FPE_CM_DIFFUSE || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE))) {
+        if(!(color_material_front && (state->cm_front_mode==FPE_CM_DIFFUSE || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE))) {
             ShadAppend("uniform highp float _gl4es_FrontMaterial_alpha;\n");
             headers++;
-            if(twosided) {
-                ShadAppend("uniform highp float _gl4es_BackMaterial_alpha;\n");
-                headers++;
-            }
+        }
+        if(twosided && !(color_material_back && (state->cm_back_mode==FPE_CM_DIFFUSE || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE))) {
+            ShadAppend("uniform highp float _gl4es_BackMaterial_alpha;\n");
+            headers++;
         }
         for(int i=0; i<hardext.maxlights; i++) {
             if(state->light&(1<<i)) {
@@ -326,25 +329,25 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
         }
     }
     if(fog) {
-        #if 0   // vertex fog
-        ShadAppend("varying mediump float FogF;\n");
-        headers++;
-        if(fogsource==FPE_FOG_SRC_DEPTH && need_vertex<1)
-            need_vertex = 1;
-        #else   // pixel fog
-        if(fogsource==FPE_FOG_SRC_COORD)
-            sprintf(buff, "varying %s float FogSrc;\n", fogp);
-        else {
-            if(need_vertex<1)
+        if(fogvertex) {
+            ShadAppend("varying mediump float FogF;\n");
+            headers++;
+            if(fogsource==FPE_FOG_SRC_DEPTH && need_vertex<1)
                 need_vertex = 1;
-            switch(fogdist) {
-                case FPE_FOG_DIST_RADIAL: sprintf(buff, "varying %s vec3 FogSrc;\n", fogp); break;
-                case FPE_FOG_DIST_PLANE: sprintf(buff, "varying %s float FogSrc;\n", fogp); break;
-                default: sprintf(buff, "varying %s float FogSrc;\n", fogp);
+        } else {
+            if(fogsource==FPE_FOG_SRC_COORD)
+                sprintf(buff, "varying %s float FogSrc;\n", fogp);
+            else {
+                if(need_vertex<1)
+                    need_vertex = 1;
+                switch(fogdist) {
+                    case FPE_FOG_DIST_RADIAL: sprintf(buff, "varying %s vec3 FogSrc;\n", fogp); break;
+                    case FPE_FOG_DIST_PLANE: sprintf(buff, "varying %s float FogSrc;\n", fogp); break;
+                    default: sprintf(buff, "varying %s float FogSrc;\n", fogp);
+                }
             }
+            ShadAppend(buff);
         }
-        ShadAppend(buff);
-        #endif
     }
     // textures coordinates
     for (int i=0; i<hardext.maxtex; i++) {
@@ -398,7 +401,7 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
         }
     } else {
         if(comments) {
-            sprintf(buff, "// ColorMaterial On/Off=%d Front = %d Back = %d\n", color_material, state->cm_front_mode, state->cm_back_mode);
+            sprintf(buff, "// ColorMaterial On/Off=%d Front = %d/%d Back = %d/%d\n", color_material, color_material_front, state->cm_front_mode, color_material_back, state->cm_back_mode);
             ShadAppend(buff);
         }
         if(is_default && need) {
@@ -413,23 +416,23 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
         // material emission
         char fm_emission[60], fm_ambient[60], fm_diffuse[60], fm_specular[60];
         char bm_emission[60], bm_ambient[60], bm_diffuse[60], bm_specular[60];
-        sprintf(fm_emission, "%s", (color_material && state->cm_front_mode==FPE_CM_EMISSION)?"gl_Color":"gl_FrontMaterial.emission");
-        sprintf(fm_ambient, "%s", (color_material && (state->cm_front_mode==FPE_CM_AMBIENT || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color":"gl_FrontMaterial.ambient");
-        sprintf(fm_diffuse, "%s", (color_material && (state->cm_front_mode==FPE_CM_DIFFUSE || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color.xyz * _gl4es_LightSource_":"_gl4es_FrontLightProduct_");
-        sprintf(fm_specular, "%s", (color_material && state->cm_front_mode==FPE_CM_SPECULAR)?"gl_Color.xyz * _gl4es_LightSource_":"_gl4es_FrontLightProduct_");
+        sprintf(fm_emission, "%s", (color_material_front && state->cm_front_mode==FPE_CM_EMISSION)?"gl_Color":"gl_FrontMaterial.emission");
+        sprintf(fm_ambient, "%s", (color_material_front && (state->cm_front_mode==FPE_CM_AMBIENT || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color":"gl_FrontMaterial.ambient");
+        sprintf(fm_diffuse, "%s", (color_material_front && (state->cm_front_mode==FPE_CM_DIFFUSE || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color.xyz * _gl4es_LightSource_":"_gl4es_FrontLightProduct_");
+        sprintf(fm_specular, "%s", (color_material_front && state->cm_front_mode==FPE_CM_SPECULAR)?"gl_Color.xyz * _gl4es_LightSource_":"_gl4es_FrontLightProduct_");
         if(twosided) {
-            sprintf(bm_emission, "%s", (color_material && state->cm_back_mode==FPE_CM_EMISSION)?"gl_Color":"gl_BackMaterial.emission");
-            sprintf(bm_ambient, "%s", (color_material && (state->cm_back_mode==FPE_CM_AMBIENT || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color":"gl_BackMaterial.ambient");
-            sprintf(bm_diffuse, "%s", (color_material && (state->cm_back_mode==FPE_CM_DIFFUSE || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color.xyz * _gl4es_LightSource_":"_gl4es_BackLightProduct_");
-            sprintf(bm_specular, "%s", (color_material && state->cm_back_mode==FPE_CM_SPECULAR)?"gl_Color.xyz * _gl4es_LightSource_":"_gl4es_BackLightProduct_");
+            sprintf(bm_emission, "%s", (color_material_back && state->cm_back_mode==FPE_CM_EMISSION)?"gl_Color":"gl_BackMaterial.emission");
+            sprintf(bm_ambient, "%s", (color_material_back && (state->cm_back_mode==FPE_CM_AMBIENT || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color":"gl_BackMaterial.ambient");
+            sprintf(bm_diffuse, "%s", (color_material_back && (state->cm_back_mode==FPE_CM_DIFFUSE || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color.xyz * _gl4es_LightSource_":"_gl4es_BackLightProduct_");
+            sprintf(bm_specular, "%s", (color_material_back && state->cm_back_mode==FPE_CM_SPECULAR)?"gl_Color.xyz * _gl4es_LightSource_":"_gl4es_BackLightProduct_");
         }
 
-        if(color_material && 
-            (state->cm_front_mode==FPE_CM_EMISSION 
+        if((color_material_front &&
+            (state->cm_front_mode==FPE_CM_EMISSION
             || state->cm_front_mode==FPE_CM_AMBIENT
-            || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE
-            || (twosided && 
-                (state->cm_back_mode==FPE_CM_EMISSION || state->cm_back_mode==FPE_CM_AMBIENT || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE)))) 
+            || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE))
+            || (twosided && color_material_back &&
+                (state->cm_back_mode==FPE_CM_EMISSION || state->cm_back_mode==FPE_CM_AMBIENT || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE)))
         {
             sprintf(buff, "Color = %s;\n", fm_emission);
             ShadAppend(buff);
@@ -501,7 +504,7 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
                     ShadAppend(buff);
                     ShadAppend("att *= spot;\n");
                 }
-                if(color_material && (state->cm_front_mode==FPE_CM_AMBIENT || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE)) {
+                if(color_material_front && (state->cm_front_mode==FPE_CM_AMBIENT || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE)) {
                     sprintf(buff, "aa = %s.xyz * _gl4es_LightSource_%d.ambient.xyz;\n", fm_ambient, i);
                     ShadAppend(buff);
                 } else {
@@ -510,7 +513,7 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
                     need_lightproduct[0][i] = 1;
                 }
                 if(twosided) {
-                    if(color_material && (state->cm_back_mode==FPE_CM_AMBIENT || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE)) {
+                    if(color_material_back && (state->cm_back_mode==FPE_CM_AMBIENT || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE)) {
                         sprintf(buff, "back_aa = %s.xyz * _gl4es_LightSource_%d.ambient.xyz;\n", bm_ambient, i);
                         ShadAppend(buff);
                     } else {
@@ -566,11 +569,11 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
                 }
             }
         }
-        sprintf(buff, "Color.a = %s;\n", (color_material && (state->cm_front_mode==FPE_CM_DIFFUSE || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color.a":"_gl4es_FrontMaterial_alpha");
+        sprintf(buff, "Color.a = %s;\n", (color_material_front && (state->cm_front_mode==FPE_CM_DIFFUSE || state->cm_front_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color.a":"_gl4es_FrontMaterial_alpha");
         ShadAppend(buff);
         ShadAppend("Color.rgb = clamp(Color.rgb, 0., 1.);\n");
         if(twosided) {
-            sprintf(buff, "BackColor.a = %s;\n", (color_material && (state->cm_back_mode==FPE_CM_DIFFUSE || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color.a":"_gl4es_BackMaterial_alpha");
+            sprintf(buff, "BackColor.a = %s;\n", (color_material_back && (state->cm_back_mode==FPE_CM_DIFFUSE || state->cm_back_mode==FPE_CM_AMBIENTDIFFUSE))?"gl_Color.a":"_gl4es_BackMaterial_alpha");
             ShadAppend("BackColor.rgb = clamp(BackColor.rgb, 0., 1.);\n");
             ShadAppend(buff);
         }
@@ -712,7 +715,7 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
     if(point) {
         if(!need_vertex)
             need_vertex = 1;
-        ShadAppend("float ps_d = length(vertex);\n");
+        ShadAppend("highp float ps_d = length(vertex);\n");
         sprintf(buff, "gl_PointSize = clamp(gl_Point.size*inversesqrt(gl_Point.distanceConstantAttenuation + ps_d*(gl_Point.distanceLinearAttenuation + ps_d*gl_Point.distanceQuadraticAttenuation)), gl_Point.sizeMin, gl_Point.sizeMax);\n");
         ShadAppend(buff);
     }
@@ -720,7 +723,7 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
     if(need_vertex) {
         buff[0] = '\0';
         if(need_vertex==1)
-            strcat(buff, "vec4 ");
+            strcat(buff, "highp vec4 ");
         strcat(buff, "vertex = gl_ModelViewMatrix * gl_Vertex;\n");
         shad = gl4es_inplace_insert(gl4es_getline(shad, normal_line + headers), buff, shad, &shad_cap);
         normal_line += gl4es_countline(buff);
@@ -770,38 +773,39 @@ const char* const* fpe_VertexShader(shaderconv_need_t* need, fpe_state_t *state)
             sprintf(buff, "// Fog On: mode=%X, source=%X distance=%X\n", fogmode, fogsource, fogdist);
             ShadAppend(buff);
         }
-        #if 0    // vertex fog
-        char fogsrc[50];
-        if(fogsource==FPE_FOG_SRC_COORD)
-            strcpy(fogsrc, "gl_FogCoord");
-        else switch(fogdist) {
-            case FPE_FOG_DIST_RADIAL: strcpy(fogsrc, "length(vertex.xyz)"); break;
-            case FPE_FOG_DIST_PLANE: strcpy(fogsrc, "vertex.z"); break;
-            default: strcpy(fogsrc, "abs(vertex.z)");
+        if(fogvertex) {
+            char fogsrc[50];
+            if(fogsource==FPE_FOG_SRC_COORD)
+                strcpy(fogsrc, "gl_FogCoord");
+            else switch(fogdist) {
+                case FPE_FOG_DIST_RADIAL: strcpy(fogsrc, "length(vertex.xyz)"); break;
+                case FPE_FOG_DIST_PLANE: strcpy(fogsrc, "vertex.z"); break;
+                default: strcpy(fogsrc, "abs(vertex.z)");
+            }
+            sprintf(buff, "float fog_c = %s;\n", fogsrc);
+            ShadAppend(buff);
+            switch(fogmode) {
+                case FPE_FOG_EXP:
+                    ShadAppend("FogF = clamp(exp(-gl_Fog.density * fog_c), 0., 1.);\n");
+                    break;
+                case FPE_FOG_EXP2:
+                    ShadAppend("FogF = clamp(exp(-(gl_Fog.density * fog_c)*(gl_Fog.density * fog_c)), 0., 1.);\n");
+                    break;
+                case FPE_FOG_LINEAR:
+                    sprintf(buff, "FogF = clamp((gl_Fog.end - fog_c) %s, 0., 1.);\n", hardext.highp?"* gl_Fog.scale":"/ (gl_Fog.end - gl_Fog.start)");
+                    ShadAppend(buff);
+                    break;
+            }
+        } else {
+            if(fogsource==FPE_FOG_SRC_COORD)
+                sprintf(buff, "FogSrc = gl_FogCoord;\n");
+            else switch(fogdist) {
+                case FPE_FOG_DIST_RADIAL: sprintf(buff, "FogSrc = vertex.xyz;\n"); break;
+                case FPE_FOG_DIST_PLANE:
+                default: sprintf(buff, "FogSrc = vertex.z;\n");
+            }
+            ShadAppend(buff);
         }
-        sprintf(buff, "float fog_c = %s;\n", fogsrc);
-        ShadAppend(buff);
-        switch(fogmode) {
-            case FPE_FOG_EXP:
-                ShadAppend("FogF = clamp(exp(-gl_Fog.density * fog_c), 0., 1.);\n");
-                break;
-            case FPE_FOG_EXP2:
-                ShadAppend("FogF = clamp(exp(-(gl_Fog.density * fog_c)*(gl_Fog.density * fog_c)), 0., 1.);\n");
-                break;
-            case FPE_FOG_LINEAR:
-                ShadAppend("FogF = clamp((gl_Fog.end - fog_c) * gl_Fog.scale, 0., 1.);\n");
-                break;
-        }
-        #else   // pixel fog
-        if(fogsource==FPE_FOG_SRC_COORD)
-            sprintf(buff, "FogSrc = gl_FogCoord;\n");
-        else switch(fogdist) {
-            case FPE_FOG_DIST_RADIAL: sprintf(buff, "FogSrc = vertex.xyz;\n"); break;
-            case FPE_FOG_DIST_PLANE:
-            default: sprintf(buff, "FogSrc = vertex.z;\n");
-        }
-        ShadAppend(buff);
-        #endif
     }
         
 
@@ -830,8 +834,10 @@ const char* const* fpe_FragmentShader(shaderconv_need_t* need, fpe_state_t *stat
     int fogsource = state->fogsource;
     int fogmode = state->fogmode;
     int fogdist = state->fogdist;
+    int fogvertex = fog && is_default && state->fogvertex;
     int planes = state->plane;
     int point = state->point;
+    int point_smooth = state->point_smooth && state->point;
     int pointsprite = state->pointsprite;
     int pointsprite_coord = state->pointsprite_coord;
     int pointsprite_upper = state->pointsprite_upper;
@@ -881,19 +887,19 @@ const char* const* fpe_FragmentShader(shaderconv_need_t* need, fpe_state_t *stat
         }
     }
     if(fog) {
-        #if 0   // vertex fog
-        ShadAppend("varying mediump float FogF;\n");
-        headers++;
-        #else   // pixel fog
-        if(fogsource==FPE_FOG_SRC_COORD) {
-            sprintf(buff, "varying %s float FogSrc;\n", fogp);
-        } else switch(fogdist) {
-            case FPE_FOG_DIST_RADIAL: sprintf(buff, "varying %s vec3 FogSrc;\n", fogp); break;
-            case FPE_FOG_DIST_PLANE: sprintf(buff, "varying %s float FogSrc;\n", fogp); break;
-            default: sprintf(buff, "varying %s float FogSrc;\n", fogp);
+        if(fogvertex) {
+            ShadAppend("varying mediump float FogF;\n");
+            headers++;
+        } else {
+            if(fogsource==FPE_FOG_SRC_COORD) {
+                sprintf(buff, "varying %s float FogSrc;\n", fogp);
+            } else switch(fogdist) {
+                case FPE_FOG_DIST_RADIAL: sprintf(buff, "varying %s vec3 FogSrc;\n", fogp); break;
+                case FPE_FOG_DIST_PLANE: sprintf(buff, "varying %s float FogSrc;\n", fogp); break;
+                default: sprintf(buff, "varying %s float FogSrc;\n", fogp);
+            }
+            ShadAppend(buff);
         }
-        ShadAppend(buff);
-        #endif
     }
     if(planes) {
         //ShadAppend("varying vec4 clipvertex;\n");
@@ -956,6 +962,22 @@ const char* const* fpe_FragmentShader(shaderconv_need_t* need, fpe_state_t *stat
             }
         }
         ShadAppend(")<0.) discard;\n");
+    }
+
+    //*** Point Smooth: round out the square point raster, with a soft edge.
+    // Desktop GL_POINT_SMOOTH is coverage-based antialiasing; GLES2/WebGL has
+    // no equivalent, so derive coverage from gl_PointCoord (always available
+    // for point primitives, independent of point sprite enable) and fold it
+    // into alpha below (see the TODO there).
+    if(point_smooth) {
+        if(comments)
+            ShadAppend("// Point Smooth\n");
+        ShadAppend("mediump float _gl4es_PointCov = 1.0;\n");
+        ShadAppend("{\n");
+        ShadAppend("mediump float _gl4es_pd = length(gl_PointCoord - vec2(0.5)) * 2.0;\n");
+        ShadAppend("if(_gl4es_pd > 1.0) discard;\n");
+        ShadAppend("_gl4es_PointCov = 1.0 - smoothstep(0.85, 1.0, _gl4es_pd);\n");
+        ShadAppend("}\n");
     }
 
     //*** initial color
@@ -1340,6 +1362,17 @@ const char* const* fpe_FragmentShader(shaderconv_need_t* need, fpe_state_t *stat
         }
     }
 
+    //*** Point Smooth coverage, folded into alpha.
+    // TODO: GL applies antialiasing coverage at the end of rasterization (GL
+    // 2.1 section 3.12), before the alpha test (4.1.4), so this belongs above
+    // the alpha test. GL's coverage is also the part of each pixel inside the
+    // circle, not a fixed 15% feather, which makes large points look smaller
+    // and blurrier than on desktop GL. A fix that matched desktop GL well:
+    // pass gl_PointSize to the fragment shader in a varying and use
+    // clamp(0.5 + 0.5*size - length(gl_PointCoord - vec2(0.5))*size, 0., 1.).
+    if(point_smooth)
+        ShadAppend("fColor.a *= _gl4es_PointCov;\n");
+
     //*** Add secondary color
     if(light_separate || secondary) {
         if(comments) {
@@ -1357,33 +1390,33 @@ const char* const* fpe_FragmentShader(shaderconv_need_t* need, fpe_state_t *stat
             sprintf(buff, "// Fog On: mode=%X, source=%X\n", fogmode, fogsource);
             ShadAppend(buff);
         }
-        #if 0   // vertex fog
-        ShadAppend("fColor.rgb = mix(gl_Fog.color.rgb, fColor.rgb, FogF);\n");
-        #else   // pixel fog
-        char fogsrc[50];
-        if(fogsource==FPE_FOG_SRC_COORD)
-            strcpy(fogsrc, "FogSrc");
-        else switch(fogdist) {
-            case FPE_FOG_DIST_RADIAL: strcpy(fogsrc, "length(FogSrc)"); break;
-            case FPE_FOG_DIST_PLANE: strcpy(fogsrc, "FogSrc"); break;
-            default: strcpy(fogsrc, "abs(FogSrc)");
+        if(fogvertex) {
+            ShadAppend("fColor.rgb = mix(gl_Fog.color.rgb, fColor.rgb, FogF);\n");
+        } else {
+            char fogsrc[50];
+            if(fogsource==FPE_FOG_SRC_COORD)
+                strcpy(fogsrc, "FogSrc");
+            else switch(fogdist) {
+                case FPE_FOG_DIST_RADIAL: strcpy(fogsrc, "length(FogSrc)"); break;
+                case FPE_FOG_DIST_PLANE: strcpy(fogsrc, "FogSrc"); break;
+                default: strcpy(fogsrc, "abs(FogSrc)");
+            }
+            sprintf(buff, "%s float fog_c = %s;\n", fogp, fogsrc);
+            ShadAppend(buff);
+            switch(fogmode) {
+                case FPE_FOG_EXP:
+                    sprintf(buff, "%s float FogF = clamp(exp(-gl_Fog.density * fog_c), 0., 1.);\n", fogp);
+                    break;
+                case FPE_FOG_EXP2:
+                    sprintf(buff, "%s float FogF = clamp(exp(-(gl_Fog.density * fog_c)*(gl_Fog.density * fog_c)), 0., 1.);\n", fogp);
+                    break;
+                case FPE_FOG_LINEAR:
+                    sprintf(buff, "%s float FogF = clamp((gl_Fog.end - fog_c) %s, 0., 1.);\n", fogp, hardext.highp?"* gl_Fog.scale":"/ (gl_Fog.end - gl_Fog.start)");
+                    break;
+            }
+            ShadAppend(buff);
+            ShadAppend("fColor.rgb = mix(gl_Fog.color.rgb, fColor.rgb, FogF);\n");
         }
-        sprintf(buff, "%s float fog_c = %s;\n", fogp, fogsrc);
-        ShadAppend(buff);
-        switch(fogmode) {
-            case FPE_FOG_EXP:
-                sprintf(buff, "%s float FogF = clamp(exp(-gl_Fog.density * fog_c), 0., 1.);\n", fogp);
-                break;
-            case FPE_FOG_EXP2:
-                sprintf(buff, "%s float FogF = clamp(exp(-(gl_Fog.density * fog_c)*(gl_Fog.density * fog_c)), 0., 1.);\n", fogp);
-                break;
-            case FPE_FOG_LINEAR:
-                sprintf(buff, "%s float FogF = clamp((gl_Fog.end - fog_c) %s, 0., 1.);\n", fogp, hardext.highp?"* gl_Fog.scale":"/ (gl_Fog.end - gl_Fog.start)");
-                break;
-        }
-        ShadAppend(buff);
-        ShadAppend("fColor.rgb = mix(gl_Fog.color.rgb, fColor.rgb, FogF);\n");
-        #endif
     }
     //Blend
     if(shaderblend) {

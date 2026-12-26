@@ -1,6 +1,8 @@
 #include "gles.h"
 #include "../gl4es.h"
 #include "../loader.h"
+#include "../depth.h"
+#include "../../glx/hardext.h"
 #include "skips.h"
 
 // emulation of 'glTexParameteri' (for internal use only)
@@ -222,6 +224,10 @@ void APIENTRY_GL4ES gl4es_glClearColor(GLclampf red, GLclampf green, GLclampf bl
 #ifndef direct_glClearColor
     PUSH_IF_COMPILING(glClearColor)
 #endif
+    glstate->clear_color[0] = clamp(red);
+    glstate->clear_color[1] = clamp(green);
+    glstate->clear_color[2] = clamp(blue);
+    glstate->clear_color[3] = clamp(alpha);
     gles_glClearColor(red, green, blue, alpha);
 }
 AliasExport(void,glClearColor,,(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha));
@@ -232,6 +238,10 @@ void APIENTRY_GL4ES gl4es_glClearColorx(GLclampx red, GLclampx green, GLclampx b
 #ifndef direct_glClearColorx
     PUSH_IF_COMPILING(glClearColorx)
 #endif
+    glstate->clear_color[0] = clamp(red/65536.0f);
+    glstate->clear_color[1] = clamp(green/65536.0f);
+    glstate->clear_color[2] = clamp(blue/65536.0f);
+    glstate->clear_color[3] = clamp(alpha/65536.0f);
     gles_glClearColorx(red, green, blue, alpha);
 }
 AliasExport(void,glClearColorx,,(GLclampx red, GLclampx green, GLclampx blue, GLclampx alpha));
@@ -252,6 +262,7 @@ void APIENTRY_GL4ES gl4es_glClearDepthx(GLclampx depth) {
 #ifndef direct_glClearDepthx
     PUSH_IF_COMPILING(glClearDepthx)
 #endif
+    glstate->depth.clear = clamp(depth/65536.0f);
     gles_glClearDepthx(depth);
 }
 AliasExport(void,glClearDepthx,,(GLclampx depth));
@@ -1392,6 +1403,18 @@ void APIENTRY_GL4ES gl4es_glLineWidth(GLfloat width) {
 #ifndef direct_glLineWidth
     PUSH_IF_COMPILING(glLineWidth)
 #endif
+    if(width>0.f) {   // otherwise GL_INVALID_VALUE, from the driver
+        // Same-width early-out is *after* PUSH_IF_COMPILING: a compiled
+        // glLineWidth(4) must record even when the live width is already 4.
+        if (glstate->line_width == width)
+            return;
+        // Immediate-mode geometry is batched and drawn later. Flush before
+        // changing the driver width so it does not affect earlier primitives.
+        // TODO: check whether emulated widths also require a flush here.
+        if (hardext.maxlinewidth > 1)
+            FLUSH_BEGINEND;
+        glstate->line_width = width;
+    }
     gles_glLineWidth(width);
 }
 AliasExport(void,glLineWidth,,(GLfloat width));
@@ -1402,6 +1425,14 @@ void APIENTRY_GL4ES gl4es_glLineWidthx(GLfixed width) {
 #ifndef direct_glLineWidthx
     PUSH_IF_COMPILING(glLineWidthx)
 #endif
+    if(width>0) {   // otherwise GL_INVALID_VALUE, from the driver
+        GLfloat fwidth = (GLfloat)width / 65536.0f;
+        if (glstate->line_width == fwidth)
+            return;
+        if (hardext.maxlinewidth > 1)
+            FLUSH_BEGINEND;
+        glstate->line_width = fwidth;
+    }
     gles_glLineWidthx(width);
 }
 AliasExport(void,glLineWidthx,,(GLfixed width));
@@ -1702,6 +1733,8 @@ void APIENTRY_GL4ES gl4es_glPolygonOffset(GLfloat factor, GLfloat units) {
 #ifndef direct_glPolygonOffset
     PUSH_IF_COMPILING(glPolygonOffset)
 #endif
+    glstate->polygon_offset_factor = factor;
+    glstate->polygon_offset_units = units;
     gles_glPolygonOffset(factor, units);
 }
 AliasExport(void,glPolygonOffset,,(GLfloat factor, GLfloat units));
@@ -1712,6 +1745,8 @@ void APIENTRY_GL4ES gl4es_glPolygonOffsetx(GLfixed factor, GLfixed units) {
 #ifndef direct_glPolygonOffsetx
     PUSH_IF_COMPILING(glPolygonOffsetx)
 #endif
+    glstate->polygon_offset_factor = factor / 65536.0f;
+    glstate->polygon_offset_units = units / 65536.0f;
     gles_glPolygonOffsetx(factor, units);
 }
 AliasExport(void,glPolygonOffsetx,,(GLfixed factor, GLfixed units));

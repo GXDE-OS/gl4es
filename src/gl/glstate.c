@@ -1,6 +1,7 @@
 #include "glstate.h"
 
 #include "../glx/hardext.h"
+#include "accum.h"
 #include "fpe.h"
 #include "framebuffers.h"
 #include "gl4es.h"
@@ -172,6 +173,7 @@ void* NewGLState(void* shared_glstate, int es2only) {
     //raster & viewport
     glstate->raster.raster_zoomx=1.0f;
     glstate->raster.raster_zoomy=1.0f;
+    glstate->raster.rPos_valid = GL_TRUE;
     glstate->raster.map_i2i_size=1;
     glstate->raster.map_i2r_size=1;
     glstate->raster.map_i2g_size=1;
@@ -278,12 +280,15 @@ void* NewGLState(void* shared_glstate, int es2only) {
     glstate->material.front.emission[3] = 1.0f;
     glstate->material.front.colormat = GL_AMBIENT_AND_DIFFUSE;
     memcpy(&glstate->material.back, &glstate->material.front, sizeof(material_t));
+    glstate->material.color_material_face = GL_FRONT_AND_BACK;
+    glstate->material.color_material_mode = GL_AMBIENT_AND_DIFFUSE;
     // Fog
     glstate->fog.mode = GL_EXP;
     glstate->fog.density = 1.0f;
     glstate->fog.end = 1.0f;
     glstate->fog.coord_src = GL_FRAGMENT_DEPTH;
     glstate->fog.distance = GL_EYE_PLANE_ABSOLUTE_NV;
+    glstate->fog_hint = GL_DONT_CARE;
     // Alpha Func
     glstate->alphafunc = GL_ALWAYS;
     glstate->alpharef = 0.0f;
@@ -297,12 +302,18 @@ void* NewGLState(void* shared_glstate, int es2only) {
     glstate->depth.mask = GL_TRUE;
     glstate->depth.Far  = 1.0f;
     glstate->depth.clear= 1.0f;
+    // Line width, mipmap hint
+    glstate->line_width = 1.0f;
+    glstate->mipmap_hint = GL_DONT_CARE;
     // Face
     glstate->face.cull  = GL_BACK;
     glstate->face.front = GL_CCW;
     // Point Sprite
     glstate->pointsprite.size = 1.0f;
-    glstate->pointsprite.sizeMax = 32.0f;   // spec indicate 1., but it seems it's set to hardware limit, so putting 32...
+    // TODO: query from driver - GL starts GL_POINT_SIZE_MAX at the largest
+    // point size the implementation supports (GL_ALIASED_POINT_SIZE_RANGE);
+    // 32 draws larger points too small.
+    glstate->pointsprite.sizeMax = 32.0f;
     glstate->pointsprite.fadeThresholdSize = 1.0f;
     glstate->pointsprite.distance[0] = 1.0f;
     glstate->pointsprite.coordOrigin = GL_UPPER_LEFT;
@@ -321,10 +332,12 @@ void* NewGLState(void* shared_glstate, int es2only) {
     for(int i=0; i<4; i++)
         glstate->raster.raster_scale[i] = 1.0f;
     // ShadeModel
+    glstate->edgeflag = GL_TRUE;
     glstate->shademodel = GL_SMOOTH;
     // TexEnv
     for (int i=0; i<hardext.maxtex; i++) {
         glstate->texenv[i].env.mode = GL_MODULATE;
+        glstate->texenv[i].env.combine_rgb = glstate->texenv[i].env.combine_alpha = GL_MODULATE;   // OpenGL's initial value
         glstate->texenv[i].env.rgb_scale = 1.0f;
         glstate->texenv[i].env.alpha_scale = 1.0f;
         glstate->texenv[i].env.src0_rgb = glstate->texenv[i].env.src0_alpha = GL_TEXTURE;
@@ -363,6 +376,8 @@ void* NewGLState(void* shared_glstate, int es2only) {
             glstate->fpe_state->texenv[i].texsrcalpha2 = FPE_SRC_CONSTANT;
             glstate->fpe_state->texenv[i].texoprgb0 = FPE_OP_SRCCOLOR;
             glstate->fpe_state->texenv[i].texoprgb1 = FPE_OP_SRCCOLOR;
+            // GL_COMBINE_RGB and GL_COMBINE_ALPHA start as GL_MODULATE, not GL_REPLACE (0); keep in sync with texenv above
+            glstate->fpe_state->texcombine[i] = FPE_CR_MODULATE | (FPE_CR_MODULATE<<4);
         }
         if(globals4es.shaderblend) {
             glstate->fpe_state->blendsrcrgb = FPE_BLEND_ONE;
@@ -390,6 +405,8 @@ void* NewGLState(void* shared_glstate, int es2only) {
     LOAD_GLES(glGetIntegerv);
     gles_glGetIntegerv(GL_VIEWPORT, (GLint*)&glstate->raster.viewport);
     gles_glGetIntegerv(GL_SCISSOR_BOX, (GLint*)&glstate->raster.scissor);
+    glstate->raster.viewport_known = 1;
+    glstate->raster.scissor_known = 1;
 #if defined(AMIGAOS4) || defined(__EMSCRIPTEN__)
     }
 #endif
@@ -569,6 +586,10 @@ void DeleteGLState(void* oldstate) {
         //TODO: check if should delete GL object too
         free(state->blit);
     }
+    if(state->accum) {
+        gl4es_accum_dispose(state->accum);
+        state->accum = NULL;
+    }
     if(!state->shared_cnt) {
         FreeOldProgramMap(state);
         free(state->glsl);
@@ -614,6 +635,8 @@ void ActivateGLState(void* new_glstate) {
         LOAD_GLES(glGetIntegerv);
         gles_glGetIntegerv(GL_VIEWPORT, (GLint*)&newstate->raster.viewport);
         gles_glGetIntegerv(GL_SCISSOR_BOX, (GLint*)&newstate->raster.scissor);
+        newstate->raster.viewport_known = 1;
+        newstate->raster.scissor_known = 1;
     }
     glstate = newstate;
 }

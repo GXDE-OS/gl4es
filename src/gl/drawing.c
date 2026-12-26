@@ -6,6 +6,7 @@
 #include "gles.h"
 #include "glstate.h"
 #include "init.h"
+#include "line.h"
 #include "list.h"
 #include "loader.h"
 #include "render.h"
@@ -268,6 +269,8 @@ static inline bool should_intercept_render(GLenum mode) {
     return (
         (glstate->vao->vertexattrib[ATT_VERTEX].enabled && ! valid_vertex_type(glstate->vao->vertexattrib[ATT_VERTEX].type)) ||
         (mode == GL_LINES && glstate->enable.line_stipple) ||
+        ((mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP)
+            && gl4es_wide_lines_needed()) ||
         /*(mode == GL_QUADS) ||*/ (glstate->list.active && !glstate->list.pending)
     );
 }
@@ -939,7 +942,7 @@ void APIENTRY_GL4ES gl4es_glMultiDrawElements( GLenum mode, GLsizei *counts, GLe
         if(need_free) {
               GLvoid *src;
               if (glstate->vao->elements) {
-                  src = (void*)(char*)glstate->vao->elements->data + (uintptr_t)indices[i];
+                  src = (void*)((char*)glstate->vao->elements->data + (uintptr_t)indices[i]);
               } else {
                   src = (GLvoid *) indices[i];
               }
@@ -948,14 +951,14 @@ void APIENTRY_GL4ES gl4es_glMultiDrawElements( GLenum mode, GLsizei *counts, GLe
         } else {
               if(type==GL_UNSIGNED_INT) {
                   if (glstate->vao->elements) {
-                      iindices = (void*)(char*)glstate->vao->elements->data + (uintptr_t)indices[i];
+                      iindices = (void*)((char*)glstate->vao->elements->data + (uintptr_t)indices[i]);
                   } else {
                       iindices = (GLuint *) indices[i];
                   }
               }
               else {
                   if (glstate->vao->elements) {
-                      sindices = (void*)(char*)glstate->vao->elements->data + (uintptr_t)indices[i];
+                      sindices = (void*)((char*)glstate->vao->elements->data + (uintptr_t)indices[i]);
                   } else {
                       sindices = (GLushort *) indices[i];
                   }

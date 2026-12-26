@@ -9,6 +9,9 @@
 #include "rpi.h"
 #endif
 #include "glx_gbm.h"
+#ifdef HYBRIS
+#include <X11/Xlib.h>
+#endif
 
 #ifndef EGL_PLATFORM_GBM_KHR
 #define EGL_PLATFORM_GBM_KHR                     0x31D7
@@ -88,6 +91,54 @@ static int testTextureCubeLod() {
     return compiled;
 }
 
+/* Line-width range and depth bits. Only call this after a GL context
+ * exists: the Emscripten notest path runs before glutCreateWindow and
+ * therefore keeps the defaults installed by GetHardwareExtensions. */
+void gl4es_probe_line_width_and_depth(void)
+{
+    static int probed = 0;
+    if (probed)
+        return;
+
+    GLfloat linewidthrange[2] = {1.0f, 1.0f};
+    LOAD_GLES(glGetFloatv);
+    LOAD_GLES(glGetIntegerv);
+    LOAD_GLES(glGetError);
+    if (!gles_glGetFloatv || !gles_glGetError)
+        return;
+    /* A missing context returns error; keep the safe defaults and retry later.
+     * Bounded: without a context some drivers report an error on every call.
+     * TODO: this also discards an error the application hasn't read yet, on
+     * the first glViewport (Emscripten), where the hardware test doesn't run. */
+    for (int i = 0; i < 16 && gles_glGetError() != GL_NO_ERROR; i++)
+        ;
+    gles_glGetFloatv(GL_ALIASED_LINE_WIDTH_RANGE, linewidthrange);
+    if (gles_glGetError() != GL_NO_ERROR)
+        return;
+    if (linewidthrange[1] < 1.0f)
+        linewidthrange[1] = 1.0f;
+    hardext.maxlinewidth = (int)linewidthrange[1];
+    if (hardext.maxlinewidth < 1)
+        hardext.maxlinewidth = 1;
+    /* TODO: GL_DEPTH_BITS is the current framebuffer's; this keeps the first
+     * one's, so a framebuffer with another depth size gets a wrong offset. */
+    GLint bits = 16;
+    if (gles_glGetIntegerv) {
+        bits = 0;
+        gles_glGetIntegerv(GL_DEPTH_BITS, &bits);
+        if (gles_glGetError() != GL_NO_ERROR || bits <= 0)
+            bits = 16;
+        if (bits < 8)
+            bits = 8;
+        if (bits > 32)
+            bits = 32;
+    }
+    hardext.depthbits = bits;
+    probed = 1;
+    SHUT_LOGD("Max line width: %d\n", hardext.maxlinewidth);
+    SHUT_LOGD("Depth bits: %d\n", hardext.depthbits);
+}
+
 EXPORT
 void GetHardwareExtensions(int notest)
 {
@@ -98,6 +149,8 @@ void GetHardwareExtensions(int notest)
     hardext.maxlights = 8;
     hardext.maxplanes = 6;
     hardext.maxdrawbuffers = 1;
+    hardext.maxlinewidth = 1;
+    hardext.depthbits = 16;
 
     hardext.esversion = globals4es.es;
     if(notest) 
@@ -205,9 +258,17 @@ void GetHardwareExtensions(int notest)
     else
 #endif
 #ifdef HYBRIS
+    int hybris_slow_path = 0;
     {
-        EGLint attribs[] = { EGL_NONE };
+      Display * xDisplay = XOpenDisplay(NULL);
+      EGLint attribs[] = { EGL_NONE };
+      eglDisplay = egl_eglGetPlatformDisplay(EGL_PLATFORM_X11_EXT, xDisplay, NULL);
+      if (eglDisplay == EGL_NO_DISPLAY) {
         eglDisplay = egl_eglGetPlatformDisplay(EGL_PLATFORM_ANDROID_KHR, EGL_DEFAULT_DISPLAY, attribs);
+        hybris_slow_path = 1;
+      }
+      if (xDisplay)
+        XCloseDisplay(xDisplay);
     }
 #else
         eglDisplay = egl_eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -230,8 +291,19 @@ void GetHardwareExtensions(int notest)
 #endif
     //SHUT_LOGD("EGL extension: %s\n", eglExts);
     if(eglExts && strstr(eglExts, "EGL_ANDROID_image_native_buffer ")) {
+#ifdef HYBRIS
+        hardext.android = hybris_slow_path;
+        if (hardext.android == 1) {
+          globals4es.usefb = 0;
+          globals4es.usepbuffer = 1;
+          SHUT_LOGD("libhybris driver detected, disabling X11 direct_copy for PBuffer\n");
+        } else {
+          SHUT_LOGD("libhybris driver using X11 EGL\n");
+        }
+#else
         hardext.android = 1;
         SHUT_LOGD("Android driver detected, disabling X11 direct_copy for PBuffer\n");
+#endif
     }
 #ifndef PANDORA
     if(!configsFound) {
@@ -391,6 +463,7 @@ void GetHardwareExtensions(int notest)
     // Now get some max stuffs
     gles_glGetIntegerv(GL_MAX_TEXTURE_SIZE, &hardext.maxsize);
     SHUT_LOGD("Max texture size: %d\n", hardext.maxsize);
+    gl4es_probe_line_width_and_depth();
     gles_glGetIntegerv((hardext.esversion==1)?GL_MAX_TEXTURE_UNITS:GL_MAX_TEXTURE_IMAGE_UNITS, &hardext.maxtex);
     if (hardext.esversion==1) {
         gles_glGetIntegerv(GL_MAX_LIGHTS, &hardext.maxlights);

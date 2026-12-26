@@ -2,6 +2,7 @@ include_directories(util)
 
 #file(GLOB_RECURSE GL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/gl/*.c)
 SET(GL_SRC
+    ${CMAKE_CURRENT_SOURCE_DIR}/gl/accum.c
     ${CMAKE_CURRENT_SOURCE_DIR}/gl/arbconverter.c
 	${CMAKE_CURRENT_SOURCE_DIR}/gl/arbgenerator.c
 	${CMAKE_CURRENT_SOURCE_DIR}/gl/arbhelper.c
@@ -74,6 +75,7 @@ SET(GL_SRC
 
 SET(GL_H
     ${CMAKE_CURRENT_SOURCE_DIR}/../version.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gl/accum.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gl/arbconverter.h
 	${CMAKE_CURRENT_SOURCE_DIR}/gl/arbgenerator.h
 	${CMAKE_CURRENT_SOURCE_DIR}/gl/arbhelper.h
@@ -223,13 +225,15 @@ else()
     if(CMAKE_SHARED_LIBRARY_SUFFIX MATCHES ".so")
         set_target_properties(GL PROPERTIES SUFFIX ".so.1")
     endif()
-    install(TARGETS GL
-      LIBRARY
-      DESTINATION "usr/lib/gl4es/"
-    )
-    install(FILES "../include/gl4esinit.h" "../include/gl4eshint.h"
-      DESTINATION "usr/include/gl4es/"
-    )
+    if(NOT GL4ES_AS_LIB)
+        install(TARGETS GL
+          LIBRARY
+          DESTINATION "usr/lib/gl4es/"
+        )
+        install(FILES "../include/gl4esinit.h" "../include/gl4eshint.h"
+          DESTINATION "usr/include/gl4es/"
+        )
+    endif()
 endif()
 
 
